@@ -2663,7 +2663,7 @@ set_result(const char *what, uint64_t a, uint64_t b)
 static void
 print_memory_map(void)
 {
-	static uint8_t map_buf[65536];
+	static uint8_t map_buf[65536] __attribute__((aligned(16)));
 	uint64_t map_size = sizeof(map_buf), map_key, desc_size, totals[16];
 	uint32_t desc_ver;
 
@@ -2671,9 +2671,12 @@ print_memory_map(void)
 		print("GetMemoryMap failed\n");
 		return;
 	}
+	if (desc_size < sizeof(efi_memory_descriptor) || desc_size == 0) {
+		return;
+	}
 	memset(totals, 0, sizeof(totals));
 	print("memory map (type 7 = free, 1/2 = loader, 3/4 = boot services, 5/6 = runtime, 0 = reserved):\n");
-	for (uint64_t off = 0; off < map_size; off += desc_size) {
+	for (uint64_t off = 0; off + sizeof(efi_memory_descriptor) <= map_size; off += desc_size) {
 		efi_memory_descriptor *d = (efi_memory_descriptor *)(map_buf + off);
 
 		if (d->type < 16) {
@@ -2694,7 +2697,7 @@ print_memory_map(void)
 static int
 choose_window(const struct payload_info *pi)
 {
-	static uint8_t map_buf[65536];
+	static uint8_t map_buf[65536] __attribute__((aligned(16)));
 	uint64_t map_size = sizeof(map_buf), map_key, desc_size;
 	uint32_t desc_ver;
 	uint64_t best_base = 0, best_size = 0;
@@ -2707,7 +2710,10 @@ choose_window(const struct payload_info *pi)
 		print("GetMemoryMap failed\n");
 		return 0;
 	}
-	for (uint64_t off = 0; off < map_size; off += desc_size) {
+	if (desc_size < sizeof(efi_memory_descriptor) || desc_size == 0) {
+		return 0;
+	}
+	for (uint64_t off = 0; off + sizeof(efi_memory_descriptor) <= map_size; off += desc_size) {
 		efi_memory_descriptor *d = (efi_memory_descriptor *)(map_buf + off);
 		if (d->type != EfiConventionalMemory) {
 			continue;
@@ -2758,7 +2764,7 @@ static int starts_with(const char *s, const char *prefix);
 static int
 run_kernel(int have_checkpoint, uint64_t checkpoint)
 {
-	static uint8_t map_buf[65536];
+	static uint8_t map_buf[65536] __attribute__((aligned(16)));
 	uint64_t map_size, map_key, desc_size;
 	uint32_t desc_ver;
 	struct payload_info pi;
@@ -3309,8 +3315,9 @@ run_kernel(int have_checkpoint, uint64_t checkpoint)
 		 * every allocated region in the memory map, then this stack again.
 		 */
 		map_size = sizeof(map_buf);
-		if (!EFI_ERROR(BS->get_memory_map(&map_size, map_buf, &map_key, &desc_size, &desc_ver))) {
-			for (uint64_t off = 0; off < map_size; off += desc_size) {
+		if (!EFI_ERROR(BS->get_memory_map(&map_size, map_buf, &map_key, &desc_size, &desc_ver)) &&
+		    desc_size >= sizeof(efi_memory_descriptor) && desc_size > 0) {
+			for (uint64_t off = 0; off + sizeof(efi_memory_descriptor) <= map_size; off += desc_size) {
 				efi_memory_descriptor *d = (efi_memory_descriptor *)(map_buf + off);
 				/* loader/boot-services/runtime code and data, ACPI tables; XNU's own window is handled below */
 				if (d->phys_start >= win_base && d->phys_start < win_base + win_size) {
